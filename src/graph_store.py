@@ -206,3 +206,108 @@ class GraphStore:
             """, name=entity_name)
             
             return [record["document_id"] for record in result]
+
+    def expand_graph_neighbors(self, document_id: str, max_hops: int = 2) -> Dict[str, Any]:
+        """Expand graph neighbors for a document (multi-hop traversal)"""
+        
+        with self.driver.session() as session:
+            result = session.run("""
+                MATCH (d:Document {id: $doc_id})-[:CONTAINS]->(e:Entity)
+                RETURN e.name as entity_name, e.type as entity_type, 1 as hop_distance
+            """, doc_id=document_id)
+            
+            entities_1hop = []
+            entity_names_1hop = set()
+            for record in result:
+                entity_name = record["entity_name"]
+                entities_1hop.append({
+                    "name": entity_name,
+                    "type": record["entity_type"],
+                    "hop_distance": 1
+                })
+                entity_names_1hop.add(entity_name)
+            
+            entities_2hop = []
+            if max_hops >= 2:
+                for entity_name in entity_names_1hop:
+                    result = session.run("""
+                        MATCH (e1:Entity {name: $name})-[r]->(e2:Entity)
+                        WHERE NOT e2.name IN $existing
+                        RETURN DISTINCT e2.name as entity_name, e2.type as entity_type
+                    """, name=entity_name, existing=list(entity_names_1hop))
+                    
+                    for record in result:
+                        entities_2hop.append({
+                            "name": record["entity_name"],
+                            "type": record["entity_type"],
+                            "hop_distance": 2
+                        })
+            
+            all_entity_names = entity_names_1hop | {e["name"] for e in entities_2hop}
+            facts = {}
+            related_docs = set()
+            
+            for entity_name in all_entity_names:
+                entity_facts = self.get_entity_facts(entity_name)
+                facts[entity_name] = entity_facts
+                
+                docs = self.get_related_documents(entity_name)
+                related_docs.update(docs)
+            
+            hop_distances = {}
+            for entity in entities_1hop + entities_2hop:
+                hop_distances[entity["name"]] = entity["hop_distance"]
+            
+            return {
+                "entities": entities_1hop + entities_2hop,
+                "facts": facts,
+                "related_documents": list(related_docs),
+                "hop_distances": hop_distances
+            }
+    
+    def get_entity_connections(self, entity_name: str, max_hops: int = 2) -> Dict[str, Any]:
+        """Get entity connections with hop distances"""
+
+        with self.driver.session() as session:
+            result_1hop = session.run("""
+                MATCH (e:Entity {name: $name})-[r]->(related:Entity)
+                RETURN DISTINCT related.name as name, related.type as type
+            """, name=entity_name)
+            
+            direct_connections = []
+            direct_names = set()
+            for record in result_1hop:
+                name = record["name"]
+                direct_connections.append({
+                    "name": name,
+                    "type": record["type"]
+                })
+                direct_names.add(name)
+            
+            indirect_connections = []
+            if max_hops >= 2 and direct_names:
+                result_2hop = session.run("""
+                    MATCH (e1:Entity {name: $source})-[r1]->(e2:Entity)-[r2]->(e3:Entity)
+                    WHERE NOT e3.name = $source AND NOT e3.name IN $directs
+                    RETURN DISTINCT e3.name as name, e3.type as type
+                """, source=entity_name, directs=list(direct_names))
+                
+                for record in result_2hop:
+                    indirect_connections.append({
+                        "name": record["name"],
+                        "type": record["type"]
+                    })
+            
+            hop_distances = {}
+            for conn in direct_connections:
+                hop_distances[conn["name"]] = 1
+            for conn in indirect_connections:
+                if conn["name"] not in hop_distances:
+                    hop_distances[conn["name"]] = 2
+            
+            return {
+                "direct_connections": direct_connections,
+                "indirect_connections": indirect_connections,
+                "connection_count": len(direct_connections) + len(indirect_connections),
+                "hop_distances": hop_distances
+            }
