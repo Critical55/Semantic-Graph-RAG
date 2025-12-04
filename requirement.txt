@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+openai
+neo4j
+sentence-transformers
+faiss-cpu
+python-dotenv
+requests
+pydantic
+tqdm
+PyPDF2
+pdfminer.six
+numpy
