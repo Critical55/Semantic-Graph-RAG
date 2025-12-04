@@ -13,7 +13,7 @@ class EntityExtractor:
         except Exception as e:
             raise Exception(f"Failed to initialize OpenAI client: {e}")
     
-    def extract_entities_and_relations(self, text: str, document_id: str) -> Dict[str, Any]:
+    def extract_entities_and_relationships(self, text: str, document_id: str) -> Dict[str, Any]:
         """Extract entities, relationships, and numerical facts from text"""
 
         prompt = f"""Extract entities, relationships, and numerical facts from the following text.
